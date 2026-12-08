@@ -1,97 +1,133 @@
 #!/usr/bin/env python3
-"""One Line, Anyone: Advice for a Fresh Start.
+"""One-line advice for a fresh start.
 
-A tiny program for the make.fun bounty of the same name. It writes exactly
-one line of advice for someone starting over to ``entry.txt`` inside the
-output directory (``/output`` by default, or ``$MAKEFUN_OUTPUT_DIR``).
+Writes a single sentence of practical advice to ``entry.txt`` inside the
+output directory. The program uses only the standard library, makes no
+network calls, and checks its own output against the bounty gate before
+writing anything:
 
-Standard library only. No network, no arguments, no configuration files.
-The only thing this program ever writes is that one file.
+* the text is not blank,
+* it is between 1 and 120 characters long,
+* it is exactly one sentence.
+
+The output directory defaults to ``/output`` (the harness location). It can
+be overridden with the ``MAKEFUN_OUTPUT_DIR`` environment variable, which is
+handy for local testing. If the chosen directory cannot be created — for
+example because ``/output`` is not writable in a local checkout — the program
+falls back to ``./out`` next to this script instead of crashing.
 """
 
-from __future__ import annotations
-
 import os
+import re
 import sys
-from pathlib import Path
 
-ADVICE = (
-    "Pick the smallest thing you can finish before bed, "
-    "and let that one win be your fresh start."
-)
+# The advice itself. One sentence, 92 characters, plain ASCII.
+TIP = "Pick the smallest thing you can finish before bed, and let that one win be your fresh start."
 
-FALLBACK_DIR = Path("/output")
-ENTRY_NAME = "entry.txt"
+# Bounty gate limits.
+MIN_CHARS = 1
+MAX_CHARS = 120
+
+# Where the harness expects the entry; overridable for local runs.
+DEFAULT_OUTPUT_DIR = "/output"
+LOCAL_FALLBACK_DIR = "./out"
 OUTPUT_ENV_VAR = "MAKEFUN_OUTPUT_DIR"
-
-MIN_LENGTH = 1
-MAX_LENGTH = 120
+ENTRY_FILENAME = "entry.txt"
 
 
-LOCAL_FALLBACK_DIR = Path("./out")
+def count_sentences(text: str) -> int:
+    """Count sentences by splitting on end-of-sentence punctuation.
 
-
-def resolve_output_dir() -> Path:
-    """Return the directory the entry file belongs in.
-
-    An explicit ``MAKEFUN_OUTPUT_DIR`` wins when it is set and non-empty;
-    otherwise the harness default ``/output`` is used.
+    A sentence ends at a ``.``, ``!`` or ``?`` that is followed by a space
+    or the end of the string. Abbreviations are not a concern here: the
+    advice line contains no dots other than its final full stop.
     """
-    override = os.environ.get(OUTPUT_ENV_VAR, "").strip()
-    if override:
-        return Path(override)
-    return FALLBACK_DIR
+    fragments = [piece for piece in re.split(r"[.!?]+(?:\s+|$)", text.strip()) if piece]
+    return len(fragments)
 
 
-def entry_path(directory: Path) -> Path:
-    """Join the output directory with the entry filename."""
-    return directory / ENTRY_NAME
+def summarise(text: str) -> dict[str, int]:
+    """Return a small stats snapshot of *text* for the run report."""
+    return {
+        "chars": len(text),
+        "words": len(text.split()),
+        "sentences": count_sentences(text),
+        "bytes": len(text.encode("utf-8")),
+    }
 
 
-def check_line(text: str) -> None:
-    """Reject text that would fail the bounty gate, before writing it.
-
-    The gate needs 1–120 characters, a single sentence, and real content
-    rather than whitespace. Failing loudly here beats a silent bad entry.
-    """
+def problems_with(text: str) -> list[str]:
+    """Return a list of gate violations for *text*; empty means it passes."""
+    issues: list[str] = []
     stripped = text.strip()
     if not stripped:
-        raise ValueError("advice line must not be blank")
-    if not MIN_LENGTH <= len(text) <= MAX_LENGTH:
-        raise ValueError(
-            f"advice line must be {MIN_LENGTH}-{MAX_LENGTH} chars, "
-            f"got {len(text)}"
-        )
-    if text.count(".") != 1 or not text.rstrip().endswith("."):
-        raise ValueError("advice line must be exactly one sentence")
+        issues.append("text is blank")
+    if len(text) < MIN_CHARS:
+        issues.append(f"text is shorter than {MIN_CHARS} character")
+    if len(text) > MAX_CHARS:
+        issues.append(f"text is {len(text)} characters, over the {MAX_CHARS} limit")
+    if count_sentences(text) != 1:
+        issues.append(f"text has {count_sentences(text)} sentences, expected exactly 1")
+    if "\n" in text or "\r" in text:
+        issues.append("text spans more than one line")
+    return issues
 
 
-def save_entry(path: Path, text: str) -> int:
-    """Write ``text`` to ``path`` as UTF-8 and return its character count."""
-    check_line(text)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return len(text)
+def pick_output_dir() -> str:
+    """Choose the directory to write into, falling back if it is unusable."""
+    wanted = os.environ.get(OUTPUT_ENV_VAR, DEFAULT_OUTPUT_DIR)
+    try:
+        os.makedirs(wanted, exist_ok=True)
+        return wanted
+    except OSError:
+        os.makedirs(LOCAL_FALLBACK_DIR, exist_ok=True)
+        return LOCAL_FALLBACK_DIR
 
 
-def announce(path: Path, count: int) -> None:
-    """Tell the runner what was written, on one line."""
-    print(f"Wrote {count} chars to {path}")
+def confirm_written(path: str, expected: str) -> bool:
+    """Read *path* back and confirm it holds exactly *expected*.
+
+    A silent partial write would be worse than a crash: the graded file is
+    the one on disk, so the program checks what actually landed there.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read() == expected
+    except OSError:
+        return False
 
 
 def main() -> int:
-    """Write the advice line and report success; 0 on success."""
-    destination = entry_path(resolve_output_dir())
-    try:
-        count = save_entry(destination, ADVICE)
-    except OSError:
-        # The harness directory was not writable; fall back to a local
-        # folder so the entry still lands somewhere instead of crashing.
-        destination = entry_path(LOCAL_FALLBACK_DIR)
-        count = save_entry(destination, ADVICE)
-    announce(destination, count)
+    """Validate the advice, then write it to ``entry.txt``."""
+    issues = problems_with(TIP)
+    if issues:
+        for issue in issues:
+            print(f"gate failed: {issue}", file=sys.stderr)
+        return 1
+
+    if "--check" in sys.argv[1:]:
+        # Dry run: prove the line passes the gate without touching disk.
+        stats = summarise(TIP)
+        print(
+            f"gate ok: {stats['chars']} chars, "
+            f"{stats['sentences']} sentence, {stats['bytes']} bytes UTF-8"
+        )
+        return 0
+
+    folder = pick_output_dir()
+    target = os.path.join(folder, ENTRY_FILENAME)
+    with open(target, "w", encoding="utf-8") as handle:
+        handle.write(TIP)
+    if not confirm_written(target, TIP):
+        print(f"gate failed: {target} does not match the advice", file=sys.stderr)
+        return 1
+    stats = summarise(TIP)
+    print(
+        f"Wrote {stats['chars']} chars "
+        f"({stats['words']} words, {stats['sentences']} sentence) to {target}"
+    )
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

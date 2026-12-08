@@ -11,7 +11,7 @@ from pathlib import Path
 
 LINE = (
     "Pick the smallest thing you can finish before bed, and let that "
-    "one finished thing be your fresh start."
+    "one win be your fresh start."
 )
 
 

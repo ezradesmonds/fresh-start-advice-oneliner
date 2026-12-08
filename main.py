@@ -10,8 +10,8 @@ import os
 from pathlib import Path
 
 LINE = (
-    "You don't have to fix your whole life today \u2014 just do one small "
-    "thing, and do it well."
+    "Pick the smallest thing you can finish before bed, and let that "
+    "one finished thing be your fresh start."
 )
 
 

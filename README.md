@@ -16,7 +16,7 @@ Python 3.13, standard library only, no network. Writes to `$MAKEFUN_OUTPUT_DIR/e
 
 ## The line
 
-> You don't have to fix your whole life today — just do one small thing, and do it well.
+> Pick the smallest thing you can finish before bed, and let that one finished thing be your fresh start.
 
 ---
 
